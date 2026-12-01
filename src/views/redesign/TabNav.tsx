@@ -1,14 +1,14 @@
-import { Target, PieChart, LayoutGrid, User, type LucideIcon } from "lucide-react";
+import { Target, LayoutGrid, User, type LucideIcon } from "lucide-react";
 import { t } from "../../lib/i18n";
 
 // The keys are the old ones on purpose: the last tab you had open is remembered under
-// them (hb-fin-tab). Since the debt-free plan (2026-12-01) "home" is the Plan and
-// "insights" is Spending.
-export type TabKey = "home" | "insights" | "activity" | "profile";
+// them (hb-fin-tab). Since the debt-free plan (2026-12-01) "home" is the Plan. The
+// Spending tab ("insights") folded into the Plan the same day: the two stated one plan
+// four different ways.
+export type TabKey = "home" | "activity" | "profile";
 
 const TABS: { key: TabKey; label: string; Icon: LucideIcon }[] = [
   { key: "home", label: "Plan", Icon: Target },
-  { key: "insights", label: "Spending", Icon: PieChart },
   { key: "activity", label: "Activity", Icon: LayoutGrid },
   { key: "profile", label: "Profile", Icon: User },
 ];
@@ -36,7 +36,7 @@ export function TabNav({
     // approximately. An equal-column grid gives every tab the same share of the
     // full width and leaves no gap that does nothing.
     <nav
-      className="grid grid-cols-4 border-t pt-2"
+      className="grid grid-cols-3 border-t pt-2"
       style={{
         background: "#10141d",
         borderColor: "#1d2530",

@@ -1,34 +1,53 @@
-// THE PLAN — the finance home screen, built around the household's one goal: both cards
-// to $0, safely but quickly. Everything here is read from debtPlan() (src/lib/debtPlan.ts);
+// THE PLAN — the whole finance home on one screen (2026-12-01, second pass). The plan is
+// one sentence: spend $35 a day, and whatever is not spent goes to the cards. So the
+// screen is that sentence, today against it, the week against it, what was spent, and
+// one line on the cards. Every figure is read from debtPlan() (src/lib/debtPlan.ts);
 // this file only lays it out.
-import { ArrowRight, ChevronRight, ShieldCheck, ShieldAlert, CalendarClock } from "lucide-react";
-import { t } from "../../lib/i18n";
+//
+// The first version had a Spending tab beside it that stated the same plan three other
+// ways ("$250 a week", "$35.71 a day", "of $143", "$36/day left"). It is gone; its
+// list of charges lives here now. One number, `week.daily`, is the plan everywhere.
+import { ChevronRight, ShieldAlert } from "lucide-react";
+import { catColor, catIcon } from "../../lib/catColor";
+import { getLang, t } from "../../lib/i18n";
 import type { DebtPlanView, PlanMove } from "../../lib/debtPlan";
-import { cardName, day, money, range, weekday } from "./fmt";
+import { cardName, day, money, money2, range, weekday } from "./fmt";
 
-const CARD_COLORS = ["#e3b341", "#34c5e8", "#818cf8", "#fb923c"];
 const TILE = { background: "#141a24", borderColor: "#232d3a" } as const;
+const GREEN = "#46d18a";
+const RED = "#f0556e";
+const AMBER = "#e3b341";
+const CYAN = "#34c5e8";
+
+export interface PlanCharge {
+  id: string;
+  name: string;
+  date: string;
+  amount: number;
+  catId: string;
+}
 
 interface Taps {
-  onWeek?: () => void;
   onAccounts?: () => void;
   onActivity?: () => void;
+  onTxn?: (id: string) => void;
 }
 
-function dateLong(iso: string, today: string): string {
-  return iso.slice(0, 4) === today.slice(0, 4) ? day(iso) : `${day(iso)}, ${iso.slice(0, 4)}`;
+/** "$35" when it is whole dollars, "$35.71" when it is not. The plan's number is never rounded away. */
+const exact = (n: number) => (Math.abs(n - Math.round(n)) < 0.005 ? money(n) : money2(n));
+
+function dayLetter(iso: string): string {
+  const [y, m, d] = iso.split("-").map(Number);
+  const i = new Date(y, m - 1, d).getDay();
+  return getLang() === "zh" ? "日一二三四五六"[i] : "SMTWTFS"[i];
 }
 
-function moveLine(m: PlanMove): { title: string; sub: string; color: string } {
+function moveTitle(m: PlanMove): string {
   const from = t("{name}'s checking", { name: t(m.from) });
-  if (m.kind === "joint")
-    return { title: `${from} → ${t("Joint")}`, sub: t("Rent and Joint's bills until the next payday"), color: "var(--color-bone)" };
-  if (m.kind === "minimum")
-    return { title: `${from} → ${cardName(m.to)}`, sub: t("Minimum due. AutoPay covers it if it's on."), color: "#e3b341" };
-  return { title: `${from} → ${cardName(m.to)}`, sub: t("Everything above the cushion"), color: "#46d18a" };
+  return `${from} → ${m.kind === "joint" ? t("Joint") : cardName(m.to)}`;
 }
 
-export function PlanTab({ plan, taps = {} }: { plan: DebtPlanView | null; taps?: Taps }) {
+export function PlanTab({ plan, charges = [], taps = {} }: { plan: DebtPlanView | null; charges?: PlanCharge[]; taps?: Taps }) {
   if (!plan) {
     return (
       <div className="p-6 text-[14px] text-taupe">
@@ -37,244 +56,201 @@ export function PlanTab({ plan, taps = {} }: { plan: DebtPlanView | null; taps?:
     );
   }
   const today = plan.today;
-  const total = plan.cards.reduce((s, c) => s + Math.max(0, c.balance), 0);
-  const next = plan.moves.length ? plan.moves.filter((m) => m.date === plan.moves[0].date) : [];
-  const later = plan.moves.slice(next.length, next.length + 6);
-  const nextIsToday = next.length > 0 && next[0].date <= today;
   const w = plan.week;
-  const paceColor = w.spent > w.target ? "#f0556e" : w.overPace > 0 ? "#e3b341" : "#46d18a";
-  const allOk = plan.accounts.every((a) => a.ok);
+  const daily = w.daily;
+  const notStarted = today < w.from;
+  const spentToday = w.todaySpent ?? 0;
+  const leftToday = daily - spentToday;
+  const overToday = leftToday < -0.005;
+  const chip =
+    notStarted ? null : w.vsPlan > 0.5 ? { text: t("{amount} under so far", { amount: money(w.vsPlan) }), color: GREEN }
+    : w.vsPlan < -0.5 ? { text: t("{amount} over so far", { amount: money(-w.vsPlan) }), color: RED }
+    : { text: t("On plan"), color: GREEN };
+  const next = plan.moves.length ? plan.moves.filter((m) => m.date === plan.moves[0].date) : [];
+  const nextIsToday = next.length > 0 && next[0].date <= today;
+  const low = plan.accounts.filter((a) => !a.ok);
+  const shown = charges.slice(0, 6);
 
   return (
     <div className="flex flex-col gap-3 p-4 pb-8">
-      {/* ── The goal ── */}
+      {/* ── The plan, in one sentence ── */}
       <div className="px-1">
-        <div className="text-[12px] text-taupe">{t("Debt-free plan")}</div>
-        <div className="text-[19px] font-semibold text-bone">
-          {plan.debtFreeOn
-            ? t("Goal: $0 by {date}", { date: dateLong(plan.debtFreeOn, today) })
-            : total <= 0.5
-              ? t("Both cards are paid off")
-              : t("Goal: both cards to $0")}
+        <div className="text-[12px] text-taupe">{t("The plan")}</div>
+        <div className="text-[26px] font-bold leading-tight text-bone">{t("Spend {amount} a day", { amount: exact(daily) })}</div>
+        <div className="text-[12.5px]" style={{ color: "var(--color-faint)" }}>
+          {t("Whatever we don't spend goes to the cards.")}
         </div>
-        {plan.debtFreeOnIf && plan.ifCheck && (
-          <div className="text-[12px]" style={{ color: "var(--color-faint)" }}>
-            {t("{date} if Gino's checks stay about {amount}", {
-              date: dateLong(plan.debtFreeOnIf, today),
-              amount: money(plan.ifCheck),
-            })}
-          </div>
-        )}
       </div>
 
-      {/* ── Debt left ── */}
-      <div className="rounded-[18px] border p-4" style={{ background: "#0e1b1f", borderColor: "#1d3d3e" }}>
-        <div className="text-[12px] text-taupe">{t("Card debt left")}</div>
-        <div className="flex items-end justify-between gap-2">
-          <div className="text-[40px] font-bold leading-tight text-bone">{money(plan.debtLeft)}</div>
-          <div className="pb-2 text-right text-[12px]" style={{ color: "#46d18a" }}>
-            {t("{amount} paid since {date}", { amount: money(plan.paidSinceStart), date: day(plan.start) })}
-          </div>
-        </div>
-        {total > 0 && (
-          <div className="my-3 flex h-2.5 gap-[2px] overflow-hidden rounded-full">
-            {plan.cards.map((c, i) =>
-              c.balance > 0.5 ? (
-                <div
-                  key={c.debtId}
-                  style={{ flex: c.balance, background: CARD_COLORS[i % CARD_COLORS.length], opacity: i === 0 ? 1 : 0.55 }}
-                />
-              ) : null,
-            )}
-          </div>
-        )}
-        <div className="flex flex-col gap-1.5">
-          {plan.cards.map((c, i) => {
-            const paying = i === plan.cards.findIndex((x) => x.balance > 0.5);
-            return (
-              <div key={c.debtId} className="flex items-center justify-between gap-2 text-[13px]">
-                <span className="flex min-w-0 items-center gap-2">
-                  <span
-                    className="h-2.5 w-2.5 shrink-0 rounded-[3px]"
-                    style={{ background: CARD_COLORS[i % CARD_COLORS.length], opacity: i === 0 ? 1 : 0.55 }}
-                  />
-                  <span className="truncate text-bone">
-                    {c.order} · {cardName(c.label)}
-                  </span>
-                  <span className="shrink-0 text-[11.5px]" style={{ color: "var(--color-faint)" }}>
-                    {c.balance <= 0.5 ? t("paid off") : paying ? t("paying now") : t("next")}
-                  </span>
-                </span>
-                <span className="shrink-0 text-bone">
-                  {money(Math.max(0, c.balance))}
-                  {c.balance > 0.5 && c.zeroOn && (
-                    <span className="text-[11.5px]" style={{ color: "var(--color-faint)" }}>
-                      {" "}
-                      → $0 {day(c.zeroOn)}
-                    </span>
-                  )}
-                </span>
-              </div>
-            );
-          })}
-        </div>
-        {plan.plannedCheck != null && (
-          <div className="mt-2.5 text-[11px]" style={{ color: "var(--color-faint)" }}>
-            {t("Dates use Gino's checks at {amount}. Bigger checks finish sooner.", { amount: money(plan.plannedCheck) })}
-          </div>
-        )}
-      </div>
-
-      {/* ── The next move ── */}
+      {/* ── Today ── */}
       <div className="rounded-[18px] border p-4" style={TILE}>
-        <div className="flex items-center justify-between">
-          <span className="flex items-center gap-1.5 text-[12px] text-taupe">
-            <ArrowRight size={14} style={{ color: "#34c5e8" }} />
-            {next.length
-              ? nextIsToday
-                ? t("Next move · today")
-                : t("Next move · {date}", { date: weekday(next[0].date) })
-              : t("Next move")}
-          </span>
-          {next.length > 0 && next[0].kind === "card" && (
-            <span className="text-[11px]" style={{ color: "var(--color-faint)" }}>
-              {t("{name}'s payday", { name: t(next[0].from) })}
-            </span>
-          )}
+        <div className="text-[12px] text-taupe">
+          {t("Today")} · {weekday(today)}
         </div>
-        {next.length === 0 ? (
-          <div className="mt-2 text-[14px] text-bone">{t("Nothing to send right now.")}</div>
+        {notStarted ? (
+          <>
+            <div className="mt-1 text-[22px] font-bold text-bone">{t("The plan starts {date}", { date: weekday(w.from) })}</div>
+            <div className="text-[12.5px] text-taupe">{t("Spending counts from that day on.")}</div>
+          </>
         ) : (
-          <div className="mt-2 flex flex-col gap-3">
-            {next.map((m, i) => {
-              const l = moveLine(m);
-              return (
-                <div key={i} className="flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="text-[15px] font-semibold text-bone">{l.title}</div>
-                    <div className="text-[12px] text-taupe">{l.sub}</div>
-                  </div>
-                  <div className="shrink-0 text-[24px] font-bold" style={{ color: l.color }}>
-                    {money(m.amount)}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+          <>
+            <div className="mt-1 text-[34px] font-bold leading-tight" style={{ color: overToday ? RED : GREEN }}>
+              {overToday ? t("{amount} over", { amount: money2(-leftToday) }) : t("{amount} left", { amount: money2(leftToday) })}
+            </div>
+            <div className="text-[13px] text-taupe">
+              {t("{spent} of {amount} spent today", { spent: money2(spentToday), amount: exact(daily) })}
+            </div>
+            <div className="mt-3 h-[6px] overflow-hidden rounded-full" style={{ background: "#222b38" }}>
+              <div
+                className="h-full rounded-full"
+                style={{
+                  width: `${daily > 0 ? Math.min(100, (Math.max(0, spentToday) / daily) * 100) : 0}%`,
+                  background: overToday ? RED : GREEN,
+                }}
+              />
+            </div>
+          </>
         )}
-        <div className="mt-3 text-[11px]" style={{ color: "var(--color-faint)" }}>
-          {t("The app never moves money. Once a payment shows up at the bank, this updates by itself.")}
-        </div>
       </div>
 
-      {/* ── This week ── */}
-      <button onClick={taps.onWeek} className="rounded-[18px] border p-4 text-left transition active:scale-[0.99]" style={TILE}>
+      {/* ── The week: a day at a time, and what it went on ── */}
+      <div className="rounded-[18px] border p-4" style={TILE}>
         <div className="flex items-baseline justify-between gap-2">
           <span className="text-[12px] text-taupe">
             {t("This week")} · {range(w.from, w.to)}
           </span>
-          <span
-            className="rounded-full px-2 py-0.5 text-[11px] font-medium"
-            style={{ background: paceColor + "22", color: paceColor }}
-          >
-            {w.spent > w.target
-              ? t("{amount} over", { amount: money(w.spent - w.target) })
-              : w.overPace > 0
-                ? t("{amount} ahead of pace", { amount: money(w.overPace) })
-                : t("On pace")}
-          </span>
+          {chip && (
+            <span className="rounded-full px-2 py-0.5 text-[11.5px] font-medium" style={{ background: chip.color + "22", color: chip.color }}>
+              {chip.text}
+            </span>
+          )}
         </div>
-        <div className="mb-3 mt-1 flex items-baseline gap-2">
-          <span className="text-[24px] font-bold text-bone">{money(w.spent)}</span>
-          <span className="text-[14px]" style={{ color: "var(--color-faint)" }}>
-            {t("of {amount}", { amount: money(w.target) })}
-            {w.perDay != null && ` · ${t("{amount}/day left", { amount: money(w.perDay) })}`}
-          </span>
-        </div>
-        <div className="flex flex-col gap-2.5">
-          {w.groups.map((g) => {
-            const pct = g.target > 0 ? Math.min(100, (g.spent / g.target) * 100) : g.spent > 0 ? 100 : 0;
-            const c = g.spent > g.target ? "#f0556e" : g.target > 0 && g.spent / g.target > 0.8 ? "#e3b341" : "#46d18a";
+
+        <div className="mt-3 grid grid-cols-7 gap-1.5">
+          {w.days.map((d) => {
+            const isToday = d.date === today;
+            const counted = d.spent !== null && d.date <= today;
+            const s = d.spent ?? 0;
+            const over = counted && s > daily + 0.005;
+            const pct = counted && daily > 0 ? Math.min(100, (Math.max(0, s) / daily) * 100) : 0;
             return (
-              <div key={g.key}>
-                <div className="flex justify-between text-[13px]">
-                  <span className="text-bone">{t(g.label)}</span>
-                  <span style={{ color: g.spent > g.target ? "#f0556e" : "var(--color-taupe)" }}>
-                    {money(g.spent)} / {money(g.target)}
-                  </span>
+              <div key={d.date} className="flex flex-col items-center gap-1">
+                <span className="text-[11px]" style={{ color: isToday ? CYAN : "var(--color-faint)", fontWeight: isToday ? 600 : 400 }}>
+                  {dayLetter(d.date)}
+                </span>
+                <div
+                  className="relative h-[56px] w-full max-w-[30px] overflow-hidden rounded-[7px]"
+                  style={{
+                    background: d.spent === null ? "transparent" : "#222b38",
+                    border: d.spent === null ? "1px dashed #232d3a" : isToday ? `1px solid ${CYAN}` : "1px solid transparent",
+                  }}
+                >
+                  <div className="absolute bottom-0 left-0 right-0" style={{ height: `${pct}%`, background: over ? RED : GREEN }} />
                 </div>
-                <div className="mt-1 h-[5px] overflow-hidden rounded-full" style={{ background: "#222b38" }}>
-                  <div className="h-full rounded-full" style={{ width: `${pct}%`, background: c }} />
-                </div>
+                <span className="text-[10.5px]" style={{ color: over ? RED : counted ? "var(--color-taupe)" : "var(--color-faint)" }}>
+                  {counted ? money(s) : d.spent === null ? "" : "·"}
+                </span>
               </div>
             );
           })}
         </div>
-        <div className="mt-3 flex items-center justify-end gap-1 text-[11.5px]" style={{ color: "var(--color-faint)" }}>
-          {t("See spending")} <ChevronRight size={14} />
-        </div>
-      </button>
 
-      {/* ── Coming up ── */}
-      {later.length > 0 && (
-        <div className="rounded-[18px] border p-4" style={TILE}>
-          <div className="mb-2 flex items-center gap-1.5 text-[12px] text-taupe">
-            <CalendarClock size={14} /> {t("Coming up")}
-          </div>
-          <div className="flex flex-col gap-2">
-            {later.map((m, i) => (
-              <div key={i} className="flex items-center justify-between gap-2 text-[13px]">
-                <span className="min-w-0 truncate">
-                  <span style={{ color: "var(--color-faint)" }}>{day(m.date)}</span>
-                  <span className="text-bone">
-                    {" · "}
-                    {t(m.from)} → {m.kind === "joint" ? t("Joint") : cardName(m.to)}
+        <div className="mt-3 text-[13px] text-taupe">
+          {t("{spent} of {target} spent this week", { spent: money(w.spent), target: money(w.target) })}
+        </div>
+
+        <div className="mt-3 border-t pt-2" style={{ borderColor: "#232d3a" }}>
+          {shown.length === 0 ? (
+            <div className="py-1 text-[13px]" style={{ color: "var(--color-faint)" }}>
+              {t("Nothing spent yet this week.")}
+            </div>
+          ) : (
+            shown.map((c, i) => {
+              const Icon = catIcon(c.catId);
+              const col = catColor(c.catId);
+              return (
+                <button
+                  key={`${c.id}-${i}`}
+                  onClick={() => taps.onTxn?.(c.id)}
+                  className="flex w-full items-center gap-3 py-2 text-left transition active:scale-[0.99]"
+                >
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px]" style={{ background: col + "26", color: col }}>
+                    <Icon size={16} />
                   </span>
-                  {m.kind === "minimum" && (
-                    <span style={{ color: "#e3b341" }}>
-                      {" · "}
-                      {t("minimum")}
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[13px] font-medium text-bone">{c.name}</span>
+                    <span className="block text-[11px]" style={{ color: "var(--color-faint)" }}>
+                      {weekday(c.date)}
                     </span>
-                  )}
+                  </span>
+                  <span className="text-[13px] font-semibold text-bone">{money2(c.amount)}</span>
+                </button>
+              );
+            })
+          )}
+          {taps.onActivity && (
+            <button
+              onClick={taps.onActivity}
+              className="mt-1 flex w-full items-center justify-end gap-1 py-1 text-[11.5px]"
+              style={{ color: "var(--color-faint)" }}
+            >
+              {charges.length > shown.length ? t("{n} more in Activity", { n: charges.length - shown.length }) : t("All activity")}
+              <ChevronRight size={14} />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* ── The cards ── */}
+      <div className="rounded-[18px] border p-4" style={TILE}>
+        <div className="flex items-baseline justify-between gap-2">
+          <span className="text-[12px] text-taupe">{t("Card debt left")}</span>
+          {plan.debtFreeOn && (
+            <span className="text-[12px]" style={{ color: GREEN }}>
+              {t("$0 by {date}", { date: day(plan.debtFreeOn) + (plan.debtFreeOn.slice(0, 4) !== today.slice(0, 4) ? `, ${plan.debtFreeOn.slice(0, 4)}` : "") })}
+            </span>
+          )}
+        </div>
+        <div className="text-[28px] font-bold leading-tight text-bone">{plan.debtLeft > 0.5 ? money(plan.debtLeft) : t("Both cards are paid off")}</div>
+        {plan.paidSinceStart > 0.5 && (
+          <div className="text-[12px]" style={{ color: GREEN }}>
+            {t("{amount} paid since {date}", { amount: money(plan.paidSinceStart), date: day(plan.start) })}
+          </div>
+        )}
+        {next.length > 0 && (
+          <div className="mt-3 border-t pt-3" style={{ borderColor: "#232d3a" }}>
+            <div className="mb-1.5 text-[12px] text-taupe">
+              {nextIsToday ? t("Next move · today") : t("Next move · {date}", { date: weekday(next[0].date) })}
+            </div>
+            {next.map((m, i) => (
+              <div key={i} className="flex items-center justify-between gap-3 py-0.5">
+                <span className="min-w-0 truncate text-[13.5px] text-bone">{moveTitle(m)}</span>
+                <span className="shrink-0 text-[15px] font-semibold" style={{ color: m.kind === "card" ? GREEN : m.kind === "minimum" ? AMBER : "var(--color-bone)" }}>
+                  {money(m.amount)}
                 </span>
-                <span className="shrink-0 font-medium text-bone">{money(m.amount)}</span>
               </div>
             ))}
           </div>
-        </div>
-      )}
+        )}
+      </div>
 
-      {/* ── Cushions ── */}
-      <button onClick={taps.onAccounts} className="rounded-[18px] border p-4 text-left transition active:scale-[0.99]" style={TILE}>
-        <div className="mb-2 flex items-center justify-between">
-          <span className="flex items-center gap-1.5 text-[12px] text-taupe">
-            {allOk ? <ShieldCheck size={14} style={{ color: "#46d18a" }} /> : <ShieldAlert size={14} style={{ color: "#e3b341" }} />}
-            {allOk ? t("Every account keeps its cushion") : t("Cushion check")}
-          </span>
-          <span className="text-[11px]" style={{ color: "var(--color-faint)" }}>
-            {t("{amount} each", { amount: money(plan.cushion) })}
-          </span>
-        </div>
-        <div className="flex flex-col gap-1.5">
-          {plan.accounts.map((a) => (
-            <div key={a.accountId} className="flex items-center justify-between gap-2 text-[13px]">
-              <span className="flex items-center gap-2">
-                <span className="h-2 w-2 rounded-full" style={{ background: a.ok ? "#46d18a" : "#e3b341" }} />
-                <span className="text-bone">{t(a.owner)}</span>
-              </span>
-              <span className="text-right">
-                <span className="text-bone">{money(a.balance)}</span>
-                {!a.ok && (
-                  <span className="text-[11.5px]" style={{ color: "#e3b341" }}>
-                    {" · "}
-                    {t("low {amount} on {date}", { amount: money(a.low), date: day(a.lowOn) })}
-                  </span>
-                )}
-              </span>
+      {/* ── Only when something needs a look: an account the plan sees dipping too low ── */}
+      {low.length > 0 && (
+        <button onClick={taps.onAccounts} className="rounded-[18px] border p-4 text-left transition active:scale-[0.99]" style={{ background: "#1f1a10", borderColor: "#4a3c17" }}>
+          <div className="flex items-center gap-1.5 text-[12px]" style={{ color: AMBER }}>
+            <ShieldAlert size={14} /> {t("Heads up")}
+          </div>
+          {low.map((a) => (
+            <div key={a.accountId} className="mt-1 text-[13px] text-bone">
+              {t("{account} dips to {amount} on {date}", {
+                account: a.owner === "Joint" ? t("Joint") : t("{name}'s checking", { name: t(a.owner) }),
+                amount: a.low < 0 ? `−${money(-a.low)}` : money(a.low),
+                date: day(a.lowOn),
+              })}
             </div>
           ))}
-        </div>
-      </button>
+        </button>
+      )}
     </div>
   );
 }

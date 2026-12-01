@@ -12,10 +12,9 @@ import { TabNav, type TabKey } from "./TabNav";
 import { ActivityTab } from "./ActivityTab";
 import { ProfileTab, type ProfilePlan } from "./ProfileTab";
 import { PlanTab } from "../goal/PlanTab";
-import { SpendingTab } from "../goal/SpendingTab";
-import { weekCharges, type SpendingVM } from "../goal/spendingVM";
+import { weekCharges } from "../goal/planCharges";
 import { cardName, day as fmtPlanDay } from "../goal/fmt";
-import { DEBT_PLAN, debtPlan, weekHistory } from "../../lib/debtPlan";
+import { DEBT_PLAN, debtPlan } from "../../lib/debtPlan";
 import { buildFinanceVMs } from "./buildVMs";
 import { selfAudit } from "../../lib/selfAudit";
 import { LedgerSheet } from "../../components/LedgerSheet";
@@ -130,7 +129,9 @@ export function FinanceTabs({
   const [tab, setTabState] = useState<TabKey>(() => {
     try {
       const t = localStorage.getItem("hb-fin-tab");
-      return t === "insights" || t === "activity" || t === "profile" ? t : "home";
+      // "insights" (the Spending tab) folded into the Plan on 2026-12-01; a phone that
+      // last had it open lands on the Plan.
+      return t === "activity" || t === "profile" ? t : "home";
     } catch {
       return "home";
     }
@@ -176,14 +177,10 @@ export function FinanceTabs({
   // THE DEBT-FREE PLAN (2026-12-01) — what every finance tab is now built around. One
   // calculation, household-wide whatever the lens: the plan is the household's.
   const plan = useMemo(() => debtPlan(data, new Date()), [data]);
-  const spendingVM: SpendingVM | null = useMemo(() => {
-    if (!plan) return null;
-    return { week: plan.week, history: weekHistory(data, new Date()), charges: weekCharges(data, plan.week) };
-  }, [data, plan]);
+  const planCharges = useMemo(() => (plan ? weekCharges(data, plan.week) : []), [data, plan]);
   const profilePlan: ProfilePlan | undefined = plan
     ? {
-        weekly: (plan.week.target / Math.max(1, Math.round((Date.parse(plan.week.to) - Date.parse(plan.week.from)) / 86400000) + 1)) * 7,
-        daily: plan.week.target / Math.max(1, Math.round((Date.parse(plan.week.to) - Date.parse(plan.week.from)) / 86400000) + 1),
+        daily: plan.week.daily,
         cushion: plan.cushion,
         order: plan.cards.map((c) => cardName(c.label)),
         jointShareGino: DEBT_PLAN.jointShareGino,
@@ -322,13 +319,13 @@ export function FinanceTabs({
         {tab === "home" ? (
           <PlanTab
             plan={plan}
+            charges={planCharges}
             taps={{
-              onWeek: () => setTab("insights"),
               onAccounts: () => setAccountsOpen(true),
+              onActivity: () => setTab("activity"),
+              onTxn: (id) => setTxnId(id),
             }}
           />
-        ) : tab === "insights" ? (
-          spendingVM ? <SpendingTab vm={spendingVM} onTxn={(id) => setTxnId(id)} /> : null
         ) : tab === "activity" ? (
           <ActivityTab
             vm={vms.activity}

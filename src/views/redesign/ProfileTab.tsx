@@ -46,7 +46,7 @@ export interface ProfileVM {
 
 /** The debt-free plan's settings, as Profile lists them (src/lib/debtPlan.ts). */
 export interface ProfilePlan {
-  weekly: number;
+  /** The plan's one number — PlanWeek.daily, the same figure the Plan states. */
   daily: number;
   cushion: number;
   order: string[]; // card names, in payoff order, already translated
@@ -59,7 +59,7 @@ const money0 = (n: number) => "$" + Math.round(n).toLocaleString("en-US");
 
 function PlanPanel({ plan }: { plan: ProfilePlan }) {
   const rows: [string, string][] = [
-    [t("Spending"), t("{weekly} a week · {daily} a day", { weekly: money0(plan.weekly), daily: money2(plan.daily) })],
+    [t("Spending"), t("{amount} a day", { amount: Math.abs(plan.daily - Math.round(plan.daily)) < 0.005 ? money0(plan.daily) : money2(plan.daily) })],
     [t("Cushion"), t("{amount} in each checking account", { amount: money0(plan.cushion) })],
     [t("Payoff order"), plan.order.map((n, i) => `${i + 1}. ${n}`).join("  ")],
     [

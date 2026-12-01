@@ -12,6 +12,16 @@ export interface Release {
 
 export const CHANGELOG: Release[] = [
   {
+    version: "2026.12.01b",
+    date: "December 1, 2026",
+    notes: [
+      "Finance is one screen now, the Plan, built on one rule: spend $35 a day. Whatever we don't spend goes to the cards.",
+      "It shows today against $35, the week one day at a time, whether we are over or under so far, and what each charge was. Tap a charge to open it.",
+      "Below that are the card debt left, the date it reaches $0, and the next money move. A warning appears only when an account is about to run low.",
+      "The Spending tab is gone. What it showed is on the Plan, stated the same way everywhere, Profile included.",
+    ],
+  },
+  {
     version: "2026.12.01a",
     date: "December 1, 2026",
     notes: [

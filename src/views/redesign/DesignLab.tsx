@@ -2,9 +2,8 @@ import { useState } from "react";
 import { Wallet, HeartPulse } from "lucide-react";
 import { TabNav, type TabKey } from "./TabNav";
 import { PlanTab } from "../goal/PlanTab";
-import { SpendingTab } from "../goal/SpendingTab";
-import { weekCharges } from "../goal/spendingVM";
-import { debtPlan, weekHistory } from "../../lib/debtPlan";
+import { weekCharges } from "../goal/planCharges";
+import { debtPlan } from "../../lib/debtPlan";
 import type { AppData, Transaction } from "../../types";
 import { ActivityTab, type ActivityVM } from "./ActivityTab";
 import { ProfileTab, type ProfileVM } from "./ProfileTab";
@@ -48,13 +47,11 @@ const PLAN_DATA: AppData = {
     ltx("2026-11-24", 300, "groceries", "x"),
     ltx("2026-11-18", 210, "groceries", "x"),
   ],
-  weekPlans: [{ id: "w", weekStart: "2026-10-25", lines: { groceries: 110, gas: 85, household: 15, pets: 15, dining: 20, misc: 5 } }],
+  weekPlans: [{ id: "w", weekStart: "2026-10-25", lines: { groceries: 105, gas: 85, household: 15, pets: 15, dining: 20, misc: 5 } }],
   goals: [], categories: [], paidBills: [], merchantRules: [], foods: [],
 };
 const LAB_PLAN = debtPlan(PLAN_DATA, PLAN_NOW);
-const LAB_SPENDING = LAB_PLAN
-  ? { week: LAB_PLAN.week, history: weekHistory(PLAN_DATA, PLAN_NOW), charges: weekCharges(PLAN_DATA, LAB_PLAN.week) }
-  : null;
+const LAB_CHARGES = LAB_PLAN ? weekCharges(PLAN_DATA, LAB_PLAN.week) : [];
 import { monthCalendar } from "../../lib/schedule";
 
 // ── Mock view-models. These live ONLY in this dev-only harness (App.tsx lazy-
@@ -232,15 +229,13 @@ export function DesignLab() {
       <TopBar />
       <div className="flex-1 overflow-y-auto">
         {tab === "home" ? (
-          <PlanTab plan={LAB_PLAN} taps={{ onWeek: () => setTab("insights") }} />
-        ) : tab === "insights" ? (
-          LAB_SPENDING && <SpendingTab vm={LAB_SPENDING} />
+          <PlanTab plan={LAB_PLAN} charges={LAB_CHARGES} taps={{ onActivity: () => setTab("activity") }} />
         ) : tab === "activity" ? (
           <ActivityTab vm={MOCK_ACTIVITY} goal={LAB_PLAN ? { spent: LAB_PLAN.week.spent, target: LAB_PLAN.week.target, perDay: LAB_PLAN.week.perDay, paidToCards: LAB_PLAN.paidSinceStart } : undefined} />
         ) : (
           <ProfileTab
             vm={MOCK_PROFILE}
-            plan={LAB_PLAN ? { weekly: 250, daily: 250 / 7, cushion: LAB_PLAN.cushion, order: ["Xinyan's card", "Gino's card"], jointShareGino: 0.55, plannedCheck: LAB_PLAN.plannedCheck, start: "Dec 2" } : undefined}
+            plan={LAB_PLAN ? { daily: LAB_PLAN.week.daily, cushion: LAB_PLAN.cushion, order: ["Xinyan's card", "Gino's card"], jointShareGino: 0.55, plannedCheck: LAB_PLAN.plannedCheck, start: "Dec 2" } : undefined}
           />
         )}
       </div>

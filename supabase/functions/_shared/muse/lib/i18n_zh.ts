@@ -1186,6 +1186,21 @@ const SEED: Record<string, string> = {
   "planned at {amount}": "按 {amount} 计划",
   Started: "开始",
   "Stop adding to the cards, keep the cushion, and send everything above it to the cards on payday.": "不再刷卡，保留缓冲金，发薪日把多出来的钱都用来还卡。",
+  // ── the plan on one screen: spend a fixed amount a day (2026-12-01) ──
+  "The plan": "计划",
+  "Spend {amount} a day": "每天花 {amount}",
+  "Whatever we don't spend goes to the cards.": "没花掉的钱都用来还卡。",
+  "The plan starts {date}": "计划从{date}开始",
+  "Spending counts from that day on.": "从那天起开始计算支出。",
+  "{spent} of {amount} spent today": "今天已花 {spent}，额度 {amount}",
+  "{amount} under so far": "目前省下 {amount}",
+  "{amount} over so far": "目前超出 {amount}",
+  "On plan": "符合计划",
+  "{spent} of {target} spent this week": "本周已花 {spent}，额度 {target}",
+  "{n} more in Activity": "动态里还有 {n} 笔",
+  "$0 by {date}": "{date}还清",
+  "Heads up": "注意",
+  "{account} dips to {amount} on {date}": "{account}在{date}会降到 {amount}",
 
 };
 

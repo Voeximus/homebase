@@ -181,4 +181,39 @@ describe("planWeek", () => {
     data.transactions.push(tx("2026-11-30", 500, { accountId: "g", categoryId: "household" }));
     expect(planWeek(data, NOW).spent).toBe(0);
   });
+
+  it("states the plan as one number a day: the week's plan over seven", () => {
+    // 140 a week. The Plan, Profile and the projection all read this one figure.
+    expect(planWeek(household(), NOW).daily).toBe(20);
+  });
+
+  it("splits the week into days that add up to it, money back included", () => {
+    const data = household();
+    data.transactions.push(tx("2026-12-02", 30, { accountId: "x" }));
+    // A day with only money back on it. Worked out on its own it would count nothing
+    // (money back never takes a window below $0); it still has to come off the week.
+    data.transactions.push(tx("2026-12-03", 10, { accountId: "x", type: "income", categoryId: "refund" }));
+    const w = planWeek(data, NOW);
+    expect(w.days.map((d) => d.date)).toEqual([
+      "2026-11-29", "2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04", "2026-12-05",
+    ]);
+    // Before the plan started: not counted, not zero.
+    expect(w.days.slice(0, 3).map((d) => d.spent)).toEqual([null, null, null]);
+    expect(w.days[3].spent).toBe(30);
+    expect(w.days[4].spent).toBe(-10);
+    expect(w.spent).toBe(20);
+    expect(w.days.reduce((s, d) => s + (d.spent ?? 0), 0)).toBeCloseTo(w.spent, 2);
+  });
+
+  it("knows today's spending and how the week stands against the plan so far", () => {
+    const data = household();
+    data.transactions.push(tx("2026-12-02", 15, { accountId: "x" }));
+    data.transactions.push(tx("2026-12-03", 50, { accountId: "g", categoryId: "dining" }));
+    const w = planWeek(data, NOW);
+    expect(w.todaySpent).toBe(50);
+    // Two days in at 20 a day is 40; 65 spent is 25 over.
+    expect(w.vsPlan).toBe(-25);
+    // A week that is not this one has no "today".
+    expect(planWeek(data, NOW, "2026-11-22").todaySpent).toBeNull();
+  });
 });

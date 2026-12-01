@@ -128,11 +128,29 @@ export interface PlanGroup {
   spent: number;
 }
 
+/** One day of the week on the Plan's strip. */
+export interface PlanDay {
+  date: string;
+  /** What the day spent, net of money back. Null before the plan started. */
+  spent: number | null;
+}
+
 export interface PlanWeek {
   from: string;
   to: string;
   /** True when the plan started inside this week, so the week is counted from then. */
   partial: boolean;
+  /**
+   * THE PLAN'S ONE NUMBER: what the household spends a day — the week's plan over 7.
+   * Every screen that states the plan states this figure, so they cannot disagree.
+   */
+  daily: number;
+  /** Sunday to Saturday. The days add up to `spent` exactly, money back included. */
+  days: PlanDay[];
+  /** Today's spending, or null when today is not inside the counted week. */
+  todaySpent: number | null;
+  /** paceTarget − spent: above 0 is under the plan so far this week, below 0 over it. */
+  vsPlan: number;
   target: number;
   spent: number;
   left: number;
@@ -695,11 +713,7 @@ export function planWeek(data: AppData, now: Date, weekStartISO?: string): PlanW
   const share = total / 7;
   const plan = planForWeek(w.start, data.weekPlans ?? [], data);
   const planByLine = new Map(plan.lines.map((l) => [l.key, l.plan * share]));
-  const byCat = spentByCategoryBetween(data.transactions, from, to);
-  const spentByLine = new Map(LEAN_VARIABLE.map((l) => [l.key, lineSpent(l, byCat)]));
-  const linesSpent = [...spentByLine.values()].reduce((s, v) => s + v, 0);
-  const back = moneyBackOf(data, from, to, linesSpent);
-  for (const mb of back) if (mb.line && mb.counted > 0) spentByLine.set(mb.line, (spentByLine.get(mb.line) ?? 0) - mb.counted);
+  const spentByLine = spentByLineBetween(data, from, to);
   const groups: PlanGroup[] = SPEND_GROUPS.map((g) => ({
     key: g.key,
     label: g.label,
@@ -714,10 +728,30 @@ export function planWeek(data: AppData, now: Date, weekStartISO?: string): PlanW
   const elapsed = today < from ? 0 : today > to ? total : daysBetween(from, today) + 1;
   const paceTarget = round2(target * (elapsed / total));
   const daysLeft = today > to ? 0 : today < from ? total : daysBetween(today, to) + 1;
+  // Each day is "spent through today" minus "spent through yesterday", by the week's own
+  // rule. Money back can only be counted against what the window spent, so working out a
+  // day on its own would drop a refund that lands on a quiet day; differences of the
+  // running total cannot, and the seven days add up to the week to the cent.
+  const days: PlanDay[] = [];
+  let through = 0;
+  for (let d = w.start; d <= to; d = addDaysISO(d, 1)) {
+    if (d < from) {
+      days.push({ date: d, spent: null });
+      continue;
+    }
+    const cum = d === to ? spent : groupsSpent(spentByLineBetween(data, from, d));
+    days.push({ date: d, spent: round2(cum - through) });
+    through = cum;
+  }
+  const todayRow = days.find((x) => x.date === today);
   return {
     from,
     to,
     partial: from !== w.start,
+    daily: round2(plan.total / 7),
+    days,
+    todaySpent: isThis ? (todayRow?.spent ?? 0) : null,
+    vsPlan: round2(paceTarget - spent),
     target,
     spent,
     left,
@@ -729,6 +763,19 @@ export function planWeek(data: AppData, now: Date, weekStartISO?: string): PlanW
   };
 }
 const round2 = (n: number) => Math.round(n * 100) / 100;
+
+/** Spending on each budget line between two dates, with traced money back taken off. */
+function spentByLineBetween(data: AppData, from: string, to: string): Map<string, number> {
+  const byCat = spentByCategoryBetween(data.transactions, from, to);
+  const byLine = new Map(LEAN_VARIABLE.map((l) => [l.key, lineSpent(l, byCat)]));
+  const back = moneyBackOf(data, from, to, totalOf(byLine));
+  for (const mb of back) if (mb.line && mb.counted > 0) byLine.set(mb.line, (byLine.get(mb.line) ?? 0) - mb.counted);
+  return byLine;
+}
+const totalOf = (m: Map<string, number>) => [...m.values()].reduce((s, v) => s + v, 0);
+/** The week's own total: each group floored at $0, as planWeek's `spent` is. */
+const groupsSpent = (byLine: Map<string, number>) =>
+  round2(SPEND_GROUPS.reduce((s, g) => s + round2(Math.max(0, g.lines.reduce((t, k) => t + (byLine.get(k) ?? 0), 0))), 0));
 
 // ── the view ──────────────────────────────────────────────────────────────────
 
@@ -819,16 +866,3 @@ export function debtPlan(data: AppData, now: Date): DebtPlanView | null {
   };
 }
 const kindRank = (k: MoveKind) => (k === "minimum" ? 0 : k === "joint" ? 1 : 2);
-
-/** The week's history: each past week's spending against its plan, oldest first. */
-export function weekHistory(data: AppData, now: Date, weeks = 8): { from: string; to: string; target: number; spent: number }[] {
-  const today = isoDate(now);
-  const out: { from: string; to: string; target: number; spent: number }[] = [];
-  const thisWeek = weekOf(today).start;
-  for (let i = weeks - 1; i >= 1; i--) {
-    const ws = addDaysISO(thisWeek, -7 * i);
-    const w = planWeek(data, now, ws);
-    out.push({ from: w.from, to: w.to, target: w.target, spent: w.spent });
-  }
-  return out;
-}
