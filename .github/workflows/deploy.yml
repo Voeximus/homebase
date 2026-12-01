@@ -66,13 +66,19 @@ jobs:
         # carries many commits; HEAD~1 only sees the last one, so a function
         # change a few commits down (with a changelog commit on top) was
         # silently skipped.
+        #
+        # This workflow file counts as a change too. A fix to the deploy step
+        # itself must be proven by deploying: the push that added --yes touched
+        # nothing under supabase/functions, so it would have skipped the deploy,
+        # gone green, and left the failed push's functions undeployed.
         env:
           BEFORE: ${{ github.event.before }}
         run: |
+          PATHS="supabase/functions supabase/config.toml .github/workflows/deploy.yml"
           if [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
-            CHANGED=$(git diff --name-only "$BEFORE" HEAD -- supabase/functions supabase/config.toml)
+            CHANGED=$(git diff --name-only "$BEFORE" HEAD -- $PATHS)
           elif git rev-parse HEAD~1 >/dev/null 2>&1; then
-            CHANGED=$(git diff --name-only HEAD~1 HEAD -- supabase/functions supabase/config.toml)
+            CHANGED=$(git diff --name-only HEAD~1 HEAD -- $PATHS)
           else
             # No parent to compare against (first commit, or a force-push that
             # rewrote history). Deploying is idempotent; skipping could ship an
@@ -99,7 +105,7 @@ jobs:
         run: |
           if [ -z "$SUPABASE_ACCESS_TOKEN" ]; then
             echo "have=false" >> $GITHUB_OUTPUT
-            echo "::warning title=Edge functions NOT deployed::supabase/functions changed, but the SUPABASE_ACCESS_TOKEN secret is not set. The functions running in Supabase are now BEHIND this commit. Add the secret, or deploy by hand with: supabase functions deploy --project-ref ganzefaciiyibselizqi"
+            echo "::warning title=Edge functions NOT deployed::supabase/functions changed, but the SUPABASE_ACCESS_TOKEN secret is not set. The functions running in Supabase are now BEHIND this commit. Add the secret, or deploy by hand with: supabase functions deploy --remote=ganzefaciiyibselizqi"
           else
             echo "have=true" >> $GITHUB_OUTPUT
           fi
@@ -130,9 +136,14 @@ jobs:
           fns=$(find supabase/functions -mindepth 1 -maxdepth 1 -type d ! -name '_*' -printf '%f\n' | sort)
           test -n "$fns" || { echo "no functions found — refusing to report success"; exit 1; }
           count=$(echo "$fns" | wc -l)
+          # --yes because CLI v3.5.0 (pulled in by `version: latest` on 2026-12-01)
+          # started asking "Deploy 1 Function?" before touching a hosted project.
+          # CI has no terminal to answer, so the CLI changed nothing and exited
+          # non-zero — loud, at least. --remote=<ref> replaces --project-ref, which
+          # v3.5.0 deprecates and v4 removes.
           for fn in $fns; do
             echo "── deploying $fn"
-            supabase functions deploy "$fn" --project-ref "$REF"
+            supabase functions deploy "$fn" --remote="$REF" --yes
           done
           # Counted from what was actually deployed, so the sentence cannot outlive
           # the truth the way "seven" did.
