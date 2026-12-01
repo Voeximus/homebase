@@ -12,6 +12,17 @@ export interface Release {
 
 export const CHANGELOG: Release[] = [
   {
+    version: "2026.12.01a",
+    date: "December 1, 2026",
+    notes: [
+      "Finance is rebuilt around one goal: both credit cards to $0, safely but quickly.",
+      "Plan (the first tab) shows the card debt left, which card is being paid now, the date each one reaches $0, and the next money move: who sends how much, to which card or to Joint, and when. It works the moves out from your real balances, bills and paydays, keeping the cushion in each checking account.",
+      "Spending (was Insights) shows this week against the weekly target in four groups: groceries, gas, puppy and household, and eating out and fun. It also shows the charges that made it and how each past week went.",
+      "Activity names every card payment and has a Card payments filter. Its header shows the week against the target and what has gone to the cards since the plan started.",
+      "Profile lists the plan's settings: the weekly target, the cushion, the payoff order and how rent money is split.",
+    ],
+  },
+  {
     version: "2026.11.01a",
     date: "November 1, 2026",
     notes: [

@@ -34,6 +34,7 @@ import { t } from "../../lib/i18n";
 import type { HomeVM, PayoffVM } from "./vm";
 import type { InsightsVM } from "./InsightsTab";
 import type { ActivityVM, ActivityMonth, ActivityRow, ActivityFate } from "./ActivityTab";
+import { cardLabel, cardPaymentLast4, planCards } from "../../lib/debtPlan";
 import type { ProfileVM } from "./ProfileTab";
 import type { EnvelopeVM } from "./CategorySheet";
 
@@ -510,7 +511,24 @@ export function buildFinanceVMs(
 
   // ── Activity (this-month + recent rows, fate-badged) ──
   const accountOwnerOf = (id?: string) => (id ? data.accounts.find((a) => a.id === id)?.owner : undefined);
+  // The cards by their last four, for naming a payment to one (the debt-free plan).
+  const cardBy4 = new Map<string, string>();
+  for (const c of planCards(data)) {
+    const l4 = c.cfg?.last4 ?? c.debt.name.match(/(\d{4})\D*$/)?.[1];
+    if (l4) cardBy4.set(l4, cardLabel(c.account?.owner ?? "Gino"));
+  }
   const fateOf = (tx: Transaction): { fate: ActivityFate; badge: string } => {
+    // A payment from checking to one of the cards: the plan's move, named by card.
+    // Ahead of the transfer rule, which would file it as a bare "Transfer".
+    const paid4 = cardPaymentLast4(tx);
+    if (paid4) {
+      const label = cardBy4.get(paid4);
+      const m = label?.match(/^(Gino|Xinyan)'s card$/);
+      return {
+        fate: "debt",
+        badge: m ? t("Card payment · {card}", { card: t("{name}'s card", { name: t(m[1]) }) }) : t("Card payment"),
+      };
+    }
     // Set-asides first: an IOU keeps its "owed back to you" pill whatever else it is.
     if (tx.appliesTo?.kind === "setaside") {
       return tx.appliesTo.reason === "reimbursable"

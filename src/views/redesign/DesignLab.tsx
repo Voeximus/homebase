@@ -1,8 +1,11 @@
 import { useState } from "react";
 import { Wallet, HeartPulse } from "lucide-react";
 import { TabNav, type TabKey } from "./TabNav";
-import { HomeTab } from "./HomeTab";
-import { InsightsTab, type InsightsVM } from "./InsightsTab";
+import { PlanTab } from "../goal/PlanTab";
+import { SpendingTab } from "../goal/SpendingTab";
+import { weekCharges } from "../goal/spendingVM";
+import { debtPlan, weekHistory } from "../../lib/debtPlan";
+import type { AppData, Transaction } from "../../types";
 import { ActivityTab, type ActivityVM } from "./ActivityTab";
 import { ProfileTab, type ProfileVM } from "./ProfileTab";
 import { BillsSheet } from "./BillsSheet";
@@ -10,6 +13,48 @@ import { CategorySheet, type EnvelopeVM } from "./CategorySheet";
 import { OwedSheet } from "./OwedSheet";
 import type { HomeVM } from "./vm";
 import type { Recurring } from "../../types";
+
+// ── The debt-free plan, on an invented household (dev-only, like everything here). ──
+const PLAN_NOW = new Date(2026, 11, 3);
+let labSeq = 0;
+const ltx = (date: string, amount: number, categoryId: string, accountId: string, over: Partial<Transaction> = {}): Transaction => ({
+  id: `lab${++labSeq}`, date, amount, type: "expense", categoryId, description: over.description ?? "Corner Market", accountId, createdAt: date, ...over,
+});
+const PLAN_DATA: AppData = {
+  accounts: [
+    { id: "g", name: "Checking", owner: "Gino", type: "checking", balance: 640, sortOrder: 1, providerAccountId: "p-g", createdAt: "" },
+    { id: "x", name: "Checking", owner: "Xinyan", type: "checking", balance: 520, sortOrder: 2, providerAccountId: "p-x", createdAt: "" },
+    { id: "j", name: "Joint", owner: "Joint", type: "checking", balance: 1500, sortOrder: 3, providerAccountId: "p-j", createdAt: "" },
+    { id: "cx", name: "Card", owner: "Xinyan", type: "credit", balance: 2900, sortOrder: 4, providerAccountId: "p-cx", createdAt: "" },
+    { id: "cg", name: "Card", owner: "Gino", type: "credit", balance: 2400, sortOrder: 5, providerAccountId: "p-cg", createdAt: "" },
+  ],
+  debts: [
+    { id: "dx", name: "Xinyan card (…6813)", balance: 2900, originalBalance: 2900, apr: 25, minPayment: 40, color: "#888", providerAccountId: "p-cx", createdAt: "" },
+    { id: "dg", name: "Credit card (…4728)", balance: 2400, originalBalance: 2400, apr: 24, minPayment: 40, color: "#888", providerAccountId: "p-cg", createdAt: "" },
+  ],
+  recurring: [
+    { id: "gp", name: "Paycheck", amount: 1600, direction: "in", cadence: "semimonthly", dueDays: [15, 31], accountId: "g", active: true, createdAt: "" },
+    { id: "xp", name: "Paycheck", amount: 1100, direction: "in", cadence: "biweekly", anchorDate: "2026-12-11", dueDays: [11, 25], accountId: "x", active: true, createdAt: "" },
+    { id: "rent", name: "Rent", amount: 1500, direction: "out", cadence: "monthly", dueDays: [1], accountId: "j", categoryId: "housing", active: true, createdAt: "" },
+    { id: "phone", name: "Phone", amount: 60, direction: "out", cadence: "monthly", dueDays: [20], accountId: "g", categoryId: "utilities", active: true, createdAt: "" },
+  ],
+  transactions: [
+    ltx("2026-12-01", 1500, "housing", "j", { appliesTo: { kind: "bill", recurringId: "rent", monthKey: "2026-12", day: 1 } }),
+    ltx("2026-11-30", 1600, "salary", "g", { type: "income", description: "Payroll" }),
+    ltx("2026-12-02", 64.2, "groceries", "x", { description: "Fresh Market" }),
+    ltx("2026-12-02", 41.5, "transport", "g", { description: "Gas Station" }),
+    ltx("2026-12-03", 18.75, "pets", "g", { description: "Pet Supply" }),
+    ltx("2026-12-03", 12.4, "dining", "x", { description: "Coffee Shop" }),
+    ltx("2026-11-24", 300, "groceries", "x"),
+    ltx("2026-11-18", 210, "groceries", "x"),
+  ],
+  weekPlans: [{ id: "w", weekStart: "2026-10-25", lines: { groceries: 110, gas: 85, household: 15, pets: 15, dining: 20, misc: 5 } }],
+  goals: [], categories: [], paidBills: [], merchantRules: [], foods: [],
+};
+const LAB_PLAN = debtPlan(PLAN_DATA, PLAN_NOW);
+const LAB_SPENDING = LAB_PLAN
+  ? { week: LAB_PLAN.week, history: weekHistory(PLAN_DATA, PLAN_NOW), charges: weekCharges(PLAN_DATA, LAB_PLAN.week) }
+  : null;
 import { monthCalendar } from "../../lib/schedule";
 
 // ── Mock view-models. These live ONLY in this dev-only harness (App.tsx lazy-
@@ -27,37 +72,6 @@ const MOCK_RECURRING: Recurring[] = [
 ];
 const LAB_NOW = new Date(2026, 5, 30); // June 30 2026
 
-const MOCK_INSIGHTS: InsightsVM = {
-  budgetSpent: 719,
-  budgetCycleLabel: "Jul 31 – Aug 14",
-  budgetCycleDay: 6,
-  budgetCycleDays: 15,
-  budgetTarget: 1250,
-  donut: [
-    { catId: "groceries", amount: 392 },
-    { catId: "transport", amount: 83 },
-    { catId: "dining", amount: 84 },
-    { catId: "shopping", amount: 70 },
-    { catId: "other", amount: 90 },
-  ],
-  categories: [
-    { catId: "groceries", label: "Groceries", spent: 392, target: 500 },
-    { catId: "transport", label: "Gas + convenience", spent: 83, target: 250 },
-    { catId: "dining", label: "Dining out", spent: 84, target: 150 },
-    { catId: "shopping", label: "Household + Hygiene", spent: 70, target: 200 },
-    { catId: "other", label: "Dog · car · subs", spent: 90, target: 150 },
-  ],
-  income: 5975,
-  living: 2742,
-  variable: 1250,
-  atDebt: 1983,
-  payoff: { kind: "plan", date: "Oct '26", monthsToGo: 4, interest: 248, nextAmount: 991, nextDate: "Jun 30", overBy: 0 },
-  ladder: [
-    { rank: 1, name: "Affirm", amount: 289, target: true },
-    { rank: 3, name: "Xinyan card …6813", amount: 591, live: true },
-    { rank: 5, name: "Card …4728", amount: 4157, live: true, apr: 26.49 },
-  ],
-};
 
 const MOCK_ACTIVITY: ActivityVM = {
   spentThisWeek: 1136,
@@ -218,13 +232,16 @@ export function DesignLab() {
       <TopBar />
       <div className="flex-1 overflow-y-auto">
         {tab === "home" ? (
-          <HomeTab vm={HOME} taps={{ onBills: () => setBillsOpen(true), onOwed: () => setOwedOpen(true) }} />
+          <PlanTab plan={LAB_PLAN} taps={{ onWeek: () => setTab("insights") }} />
         ) : tab === "insights" ? (
-          <InsightsTab vm={MOCK_INSIGHTS} taps={{ onCategory: () => setEnvOpen(true) }} />
+          LAB_SPENDING && <SpendingTab vm={LAB_SPENDING} />
         ) : tab === "activity" ? (
-          <ActivityTab vm={MOCK_ACTIVITY} />
+          <ActivityTab vm={MOCK_ACTIVITY} goal={LAB_PLAN ? { spent: LAB_PLAN.week.spent, target: LAB_PLAN.week.target, perDay: LAB_PLAN.week.perDay, paidToCards: LAB_PLAN.paidSinceStart } : undefined} />
         ) : (
-          <ProfileTab vm={MOCK_PROFILE} />
+          <ProfileTab
+            vm={MOCK_PROFILE}
+            plan={LAB_PLAN ? { weekly: 250, daily: 250 / 7, cushion: LAB_PLAN.cushion, order: ["Xinyan's card", "Gino's card"], jointShareGino: 0.55, plannedCheck: LAB_PLAN.plannedCheck, start: "Dec 2" } : undefined}
+          />
         )}
       </div>
       <TabNav active={tab} onTab={setTab} />

@@ -1,11 +1,14 @@
-import { Home, PieChart, LayoutGrid, User, type LucideIcon } from "lucide-react";
+import { Target, PieChart, LayoutGrid, User, type LucideIcon } from "lucide-react";
 import { t } from "../../lib/i18n";
 
+// The keys are the old ones on purpose: the last tab you had open is remembered under
+// them (hb-fin-tab). Since the debt-free plan (2026-12-01) "home" is the Plan and
+// "insights" is Spending.
 export type TabKey = "home" | "insights" | "activity" | "profile";
 
 const TABS: { key: TabKey; label: string; Icon: LucideIcon }[] = [
-  { key: "home", label: "Home", Icon: Home },
-  { key: "insights", label: "Insights", Icon: PieChart },
+  { key: "home", label: "Plan", Icon: Target },
+  { key: "insights", label: "Spending", Icon: PieChart },
   { key: "activity", label: "Activity", Icon: LayoutGrid },
   { key: "profile", label: "Profile", Icon: User },
 ];

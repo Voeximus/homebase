@@ -9,7 +9,8 @@ const money = (n: number) =>
 const money2 = (n: number) =>
   "$" + n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-export type ActivityFate = "envelope" | "skip" | "review" | "income" | "setaside";
+// "debt" — a payment from checking to one of the cards: the plan at work (2026-12-01).
+export type ActivityFate = "envelope" | "skip" | "review" | "income" | "setaside" | "debt";
 
 export interface ActivityRow {
   id: string;
@@ -58,7 +59,7 @@ interface ActivityTaps {
   onLedger?: () => void;
 }
 
-type FilterKey = "all" | "budget" | "review";
+type FilterKey = "all" | "budget" | "review" | "debt";
 
 function FateBadge({ row }: { row: ActivityRow }) {
   const c = catColor(row.catId);
@@ -101,6 +102,17 @@ function FateBadge({ row }: { row: ActivityRow }) {
       </span>
     );
   }
+  // a payment to a card — the plan's move, in the plan's cyan
+  if (row.fate === "debt") {
+    return (
+      <span
+        className="rounded-full px-2 py-0.5 text-[10.5px] font-semibold"
+        style={{ background: "#0f2a33", color: "#34c5e8" }}
+      >
+        {row.badgeLabel}
+      </span>
+    );
+  }
   // set aside — soft green (owed back to you reads as money returning)
   if (row.fate === "setaside") {
     return (
@@ -123,13 +135,24 @@ function FateBadge({ row }: { row: ActivityRow }) {
   );
 }
 
+/** The debt-free plan's view of the week, for the header. */
+export interface ActivityGoal {
+  spent: number;
+  target: number;
+  perDay: number | null;
+  /** Paid from checking to the cards since the plan started. */
+  paidToCards: number;
+}
+
 export function ActivityTab({
   vm,
   taps = {},
   reviewCount = 0,
+  goal,
 }: {
   vm: ActivityVM;
   taps?: ActivityTaps;
+  goal?: ActivityGoal;
   /**
    * How many things the review engine noticed about the bills and charges. This
    * tab is where the CHARGES are, which is what every suggestion is about, and it
@@ -164,7 +187,13 @@ export function ActivityTab({
   // "$X counted" figure adds up (so the list sums to it), "Needs review" =
   // uncategorized, "All" = everything.
   const shown = m.rows.filter((r) =>
-    filter === "all" ? true : filter === "budget" ? (r.counted ?? r.fate === "envelope") : r.fate === "review",
+    filter === "all"
+      ? true
+      : filter === "budget"
+        ? (r.counted ?? r.fate === "envelope")
+        : filter === "debt"
+          ? r.fate === "debt"
+          : r.fate === "review",
   );
   // An empty review filter points at the nearest older group that still has questions.
   const olderReviewIdx = filter === "review" ? months.findIndex((g, k) => k > idx && g.needsReview > 0) : -1;
@@ -208,8 +237,15 @@ export function ActivityTab({
         <div>
           <div className="text-[26px] font-bold leading-none tracking-tight">{t("Activity")}</div>
           <div className="mt-1.5 text-[12px]">
-            {t("spent {amount} this week", { amount: money(vm.spentThisWeek) })}
+            {goal
+              ? t("spent {amount} of {target} this week", { amount: money(goal.spent), target: money(goal.target) })
+              : t("spent {amount} this week", { amount: money(vm.spentThisWeek) })}
           </div>
+          {goal && (
+            <div className="mt-0.5 text-[12px]">
+              {t("{amount} paid to the cards since the plan started", { amount: money(goal.paidToCards) })}
+            </div>
+          )}
         </div>
         <button
           onClick={doRefresh}
@@ -247,6 +283,7 @@ export function ActivityTab({
         >
           {chip("all", t("All"))}
           {chip("budget", t("In budget"))}
+          {chip("debt", t("Card payments"))}
           {chip("review", t("Needs review"), m.needsReview)}
         </div>
 

@@ -9,10 +9,13 @@ import type { AppMode } from "../../components/ModeToggle";
 import type { Owner } from "../../lib/owner";
 import { ownAccounts, jointAccounts, type Lens } from "../../lib/lens";
 import { TabNav, type TabKey } from "./TabNav";
-import { HomeTab } from "./HomeTab";
-import { InsightsTab } from "./InsightsTab";
 import { ActivityTab } from "./ActivityTab";
-import { ProfileTab } from "./ProfileTab";
+import { ProfileTab, type ProfilePlan } from "./ProfileTab";
+import { PlanTab } from "../goal/PlanTab";
+import { SpendingTab } from "../goal/SpendingTab";
+import { weekCharges, type SpendingVM } from "../goal/spendingVM";
+import { cardName, day as fmtPlanDay } from "../goal/fmt";
+import { DEBT_PLAN, debtPlan, weekHistory } from "../../lib/debtPlan";
 import { buildFinanceVMs } from "./buildVMs";
 import { selfAudit } from "../../lib/selfAudit";
 import { LedgerSheet } from "../../components/LedgerSheet";
@@ -35,7 +38,7 @@ import { reviewSuggestions, sortSuggestions } from "../../lib/reviewEngine";
 import { dismissLocally, loadDismissed, mergeDismissed } from "../../lib/doctorDismissals";
 import type { Suggestion } from "../../lib/reviewTypes";
 import { monthCalendar, type ScheduleEntry, type MonthCalBill } from "../../lib/schedule";
-import { LEAN_VARIABLE, type BudgetLine } from "../../lib/plan";
+import type { BudgetLine } from "../../lib/plan";
 import { inActivityLedger } from "../../lib/activityRules";
 import { monthKeyOf } from "../../lib/format";
 
@@ -170,6 +173,25 @@ export function FinanceTabs({
     [data, owner, lens, session],
   );
 
+  // THE DEBT-FREE PLAN (2026-12-01) — what every finance tab is now built around. One
+  // calculation, household-wide whatever the lens: the plan is the household's.
+  const plan = useMemo(() => debtPlan(data, new Date()), [data]);
+  const spendingVM: SpendingVM | null = useMemo(() => {
+    if (!plan) return null;
+    return { week: plan.week, history: weekHistory(data, new Date()), charges: weekCharges(data, plan.week) };
+  }, [data, plan]);
+  const profilePlan: ProfilePlan | undefined = plan
+    ? {
+        weekly: (plan.week.target / Math.max(1, Math.round((Date.parse(plan.week.to) - Date.parse(plan.week.from)) / 86400000) + 1)) * 7,
+        daily: plan.week.target / Math.max(1, Math.round((Date.parse(plan.week.to) - Date.parse(plan.week.from)) / 86400000) + 1),
+        cushion: plan.cushion,
+        order: plan.cards.map((c) => cardName(c.label)),
+        jointShareGino: DEBT_PLAN.jointShareGino,
+        plannedCheck: plan.plannedCheck,
+        start: fmtPlanDay(plan.start),
+      }
+    : undefined;
+
   // The app checking its own arithmetic. Deliberately NOT lens-filtered: an
   // invariant either holds for the household or it does not, and hiding half the
   // data would make a real disagreement look like a clean bill of health.
@@ -265,8 +287,6 @@ export function FinanceTabs({
     await syncNow(true).catch(() => {});
     setSyncing(false);
   };
-  const openCategory = (catId: string) =>
-    setEnvLine(LEAN_VARIABLE.find((l) => l.cats.includes(catId)) ?? null);
   const openBillPay = (b: MonthCalBill & { due?: string }) => {
     setBillsOpen(false);
     setPayMonthKey(b.due ? b.due.slice(0, 7) : monthKey);
@@ -300,27 +320,20 @@ export function FinanceTabs({
         style={{ overflowY: anySheetOpen ? "hidden" : "auto", overscrollBehaviorY: "contain" }}
       >
         {tab === "home" ? (
-          <HomeTab
-            vm={vms.home}
+          <PlanTab
+            plan={plan}
             taps={{
-              onCash: () => setAccountsOpen(true),
-              onDebt: () => setSprintOpen(true),
-              onBudget: () => setTab("insights"),
-              onBills: () => setBillsOpen(true),
-              onRecent: () => {
-                setLedgerView("all");
-                setLedgerOpen(true);
-              },
-              onAnomaly: () => setAnomalyOpen(true),
-              onOwed: () => setOwedOpen(true),
+              onWeek: () => setTab("insights"),
+              onAccounts: () => setAccountsOpen(true),
             }}
           />
         ) : tab === "insights" ? (
-          <InsightsTab vm={vms.insights} taps={{ onCategory: openCategory }} />
+          spendingVM ? <SpendingTab vm={spendingVM} onTxn={(id) => setTxnId(id)} /> : null
         ) : tab === "activity" ? (
           <ActivityTab
             vm={vms.activity}
             reviewCount={suggestions.length}
+            goal={plan ? { spent: plan.week.spent, target: plan.week.target, perDay: plan.week.perDay, paidToCards: plan.paidSinceStart } : undefined}
             taps={{
               onRefresh: refresh,
               onRow: (id) => setTxnId(id),
@@ -336,6 +349,7 @@ export function FinanceTabs({
           <ProfileTab
             vm={vms.profile}
             audit={audit}
+            plan={profilePlan}
             taps={{
               onHealth: () => onMode("health"),
               onSignOut: () => void signOut(),

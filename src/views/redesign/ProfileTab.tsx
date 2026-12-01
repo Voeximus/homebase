@@ -10,6 +10,7 @@ import {
   Users,
   HeartPulse,
   Bell,
+  Target,
   Zap,
   Smartphone,
   LogOut,
@@ -41,6 +42,63 @@ export interface ProfileVM {
   lang: "en" | "zh";
   lens: "me" | "all";
   variableBills: { id: string; name: string; icon: "electric" | "phone"; est: string; on: boolean }[];
+}
+
+/** The debt-free plan's settings, as Profile lists them (src/lib/debtPlan.ts). */
+export interface ProfilePlan {
+  weekly: number;
+  daily: number;
+  cushion: number;
+  order: string[]; // card names, in payoff order, already translated
+  jointShareGino: number; // 0..1
+  plannedCheck: number | null;
+  start: string; // already formatted
+}
+
+const money0 = (n: number) => "$" + Math.round(n).toLocaleString("en-US");
+
+function PlanPanel({ plan }: { plan: ProfilePlan }) {
+  const rows: [string, string][] = [
+    [t("Spending"), t("{weekly} a week · {daily} a day", { weekly: money0(plan.weekly), daily: money2(plan.daily) })],
+    [t("Cushion"), t("{amount} in each checking account", { amount: money0(plan.cushion) })],
+    [t("Payoff order"), plan.order.map((n, i) => `${i + 1}. ${n}`).join("  ")],
+    [
+      t("Rent money"),
+      t("Gino {g}% · Xinyan {x}%, on the month-end payday", {
+        g: Math.round(plan.jointShareGino * 100),
+        x: 100 - Math.round(plan.jointShareGino * 100),
+      }),
+    ],
+    ...(plan.plannedCheck != null
+      ? ([[t("Gino's checks"), t("planned at {amount}", { amount: money0(plan.plannedCheck) })]] as [string, string][])
+      : []),
+    [t("Started"), plan.start],
+  ];
+  return (
+    <Group label={t("Debt-free plan")}>
+      <div className="flex items-center gap-3 border-b p-4" style={{ borderColor: ROW_BORDER }}>
+        <span
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px]"
+          style={{ background: "#34c5e826", color: "#34c5e8" }}
+        >
+          <Target size={18} />
+        </span>
+        <span className="text-[13px] leading-snug" style={{ color: "var(--color-taupe)" }}>
+          {t("Stop adding to the cards, keep the cushion, and send everything above it to the cards on payday.")}
+        </span>
+      </div>
+      {rows.map(([k, v]) => (
+        <div key={k} className="flex items-start justify-between gap-3 border-b px-4 py-3 last:border-b-0" style={{ borderColor: ROW_BORDER }}>
+          <span className="shrink-0 text-[13px]" style={{ color: "var(--color-taupe)" }}>
+            {k}
+          </span>
+          <span className="text-right text-[13px]" style={{ color: "var(--color-bone)" }}>
+            {v}
+          </span>
+        </div>
+      ))}
+    </Group>
+  );
 }
 
 // ── Does this add up? ─────────────────────────────────────────────────────────
@@ -282,11 +340,14 @@ export function ProfileTab({
   vm,
   taps = {},
   audit,
+  plan,
 }: {
   vm: ProfileVM;
   taps?: ProfileTaps;
   /** Result of src/lib/selfAudit.ts. Optional so the tab still renders without it. */
   audit?: AuditResult;
+  /** The debt-free plan's settings. */
+  plan?: ProfilePlan;
 }) {
   return (
     <div className="flex flex-col gap-0">
@@ -327,6 +388,8 @@ export function ProfileTab({
         {/* Highest first: if the app does not agree with itself, that outranks
             every setting below it. */}
         {audit && <AuditPanel result={audit} />}
+
+        {plan && <PlanPanel plan={plan} />}
 
         {/* ── Connections ── */}
         <Group label={t("Connections")}>
