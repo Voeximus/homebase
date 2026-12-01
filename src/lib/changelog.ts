@@ -12,6 +12,13 @@ export interface Release {
 
 export const CHANGELOG: Release[] = [
   {
+    version: "2026.12.01c",
+    date: "December 1, 2026",
+    notes: [
+      "The Plan now reads the weekly plan we set, so it says $35 a day. It was falling back to an older budget and showing $53.33. The debt-free date and the next money move use the $35 too.",
+    ],
+  },
+  {
     version: "2026.12.01b",
     date: "December 1, 2026",
     notes: [

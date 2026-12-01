@@ -121,9 +121,9 @@ alter table public.week_plans enable row level security;
 revoke all on public.week_plans from anon, authenticated;
 
 -- The household may read its plan in the app and may add, change and remove it — the
--- same shape v45 gives cycle_budgets: nothing in the app reads or writes here yet, and
--- the grant is here so the day a screen shows the week is app code, not another
--- migration. The write door writes with the service role.
+-- same shape v45 gives cycle_budgets. The app reads it since 2026-12-01
+-- (FinanceStore loadWeekPlans): the Plan's "spend $X a day" is this plan over seven.
+-- It does not write here; the write door writes with the service role.
 --
 -- `anon` gets nothing, so the publishable key compiled into the browser bundle cannot
 -- reach this table. That is the whole reason the revoke above is not redundant with RLS.

@@ -20,6 +20,7 @@ import type {
   SavingsGoal,
   Transaction,
   TxnSplit,
+  WeekPlan,
 } from "../types";
 import { REALTIME_SUBSCRIBE_STATES } from "@supabase/supabase-js";
 import { supabase } from "../lib/supabase";
@@ -164,6 +165,26 @@ function mapCycleBudget(r: any): CycleBudget {
   };
 }
 
+// The household's standing weekly spending plan (supabase/schema_v46_week_plans.sql).
+// The Plan's one number — spend $X a day — is the plan for the week over seven
+// (src/lib/debtPlan.ts planWeek), so this table IS the plan. Until 2026-12-01 the app
+// never read it: every screen fell back to the pay-cycle budget ($53.33 a day) while
+// Muse, which reads the table, said $35. Only numeric line amounts are kept; a bad
+// one is dropped and that line falls back to the cycle, as planForWeek does already.
+function mapWeekPlan(r: any): WeekPlan {
+  const lines: Record<string, number> = {};
+  for (const [k, v] of Object.entries(r.lines ?? {})) {
+    const n = Number(v);
+    if (Number.isFinite(n) && n >= 0) lines[k] = n;
+  }
+  return {
+    id: r.id,
+    weekStart: r.week_start,
+    lines,
+    setBy: r.set_by === "gino" || r.set_by === "xinyan" ? r.set_by : undefined,
+  };
+}
+
 function mapFood(r: any): Food {
   return {
     id: r.id,
@@ -217,7 +238,8 @@ type SyncTable =
   | "paid_bills"
   | "merchant_rules"
   | "foods"
-  | "cycle_budgets";
+  | "cycle_budgets"
+  | "week_plans";
 type TicketMap = Partial<Record<SyncTable, number>>;
 
 /** Take the newest ticket for a table; every older in-flight read is now stale. */
@@ -357,6 +379,9 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
     // No goals until the table is read — which is the standard budget, the same
     // numbers the screens showed before cycle goals existed.
     cycleBudgets: [],
+    // No plan until the table is read: the pay-cycle budget stands in, as it does for
+    // a week no row covers.
+    weekPlans: [],
   });
   const [loading, setLoading] = useState(true);
 
@@ -493,6 +518,21 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
       if (active && isNewest(seq.current, "cycle_budgets", ticket))
         setData((p) => ({ ...p, cycleBudgets: rows.map(mapCycleBudget) }));
     }
+    // The weekly plan, read the same way as the budget goals and for the same reason:
+    // a failed read keeps the plan on screen rather than dropping to the cycle fallback,
+    // which would change "spend $X a day" for no reason anybody could see.
+    async function loadWeekPlans() {
+      const ticket = claimTicket(seq.current, "week_plans");
+      let rows: any[];
+      try {
+        rows = await readEveryRow(supabase, "week_plans");
+      } catch (e) {
+        console.warn("loadWeekPlans failed — keeping the weekly plan already on screen", e);
+        return;
+      }
+      if (active && isNewest(seq.current, "week_plans", ticket))
+        setData((p) => ({ ...p, weekPlans: rows.map(mapWeekPlan) }));
+    }
     async function loadFoods() {
       let ticket = claimTicket(seq.current, "foods");
       const { data: rows, error } = await supabase
@@ -563,6 +603,7 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
       loadPaidBills(),
       loadMerchantRules(),
       loadCycleBudgets(),
+      loadWeekPlans(),
       foodsPromise,
     ]).finally(() => {
       if (active) setLoading(false);
@@ -595,6 +636,7 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
       loadPaidBills();
       loadMerchantRules();
       loadCycleBudgets();
+      loadWeekPlans();
       loadFoods();
     };
 
@@ -682,6 +724,21 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
         else console.warn(`cycle_budgets realtime ${status} — goals refresh when the app comes back to the foreground`);
       });
 
+    // The weekly plan gets a channel of its own too, for the same reason as the goals:
+    // if it cannot join, only live plan updates are lost. A plan set from either phone's
+    // assistant moves both phones' "spend $X a day" without a reload.
+    const planChannel = supabase
+      .channel("homebase-sync-week-plans")
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "week_plans" },
+        () => refetch("week_plans", loadWeekPlans),
+      )
+      .subscribe((status) => {
+        if (status === REALTIME_SUBSCRIBE_STATES.SUBSCRIBED) loadWeekPlans();
+        else console.warn(`week_plans realtime ${status} — the plan refreshes when the app comes back to the foreground`);
+      });
+
     // Backstop for the installed PWA: phones freeze a backgrounded tab and can
     // drop the socket without any status callback firing, so pull fresh state
     // whenever the app comes back to the foreground. (UpdatePrompt has its own
@@ -698,6 +755,7 @@ export function FinanceProvider({ children }: { children: ReactNode }) {
       bursts.clear();
       supabase.removeChannel(channel);
       supabase.removeChannel(goalChannel);
+      supabase.removeChannel(planChannel);
     };
   }, []);
 
