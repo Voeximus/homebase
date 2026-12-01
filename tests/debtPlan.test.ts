@@ -143,6 +143,57 @@ describe("debtPlan", () => {
     expect(v.debtFreeOn).toBe(b.zeroOn);
   });
 
+  describe("Joint lends to a checking account that would dip before payday", () => {
+    // Joint with room to spare and no bills of its own before its month-end top-up
+    // (rent is paid for December); the personal accounts set per test.
+    const withBalances = (g: number, x: number, j: number) => {
+      const data = household();
+      data.accounts = data.accounts.map((a) =>
+        a.id === "g" ? { ...a, balance: g } : a.id === "x" ? { ...a, balance: x } : a.id === "j" ? { ...a, balance: j } : a,
+      );
+      return data;
+    };
+    const lends = (v: NonNullable<ReturnType<typeof debtPlan>>) => v.moves.filter((m) => m.kind === "lend");
+    const lowOf = (v: NonNullable<ReturnType<typeof debtPlan>>, owner: string) => v.accounts.find((a) => a.owner === owner)!.low;
+
+    it("tops the account up to its cushion when Joint can afford it, today, in whole $10s", () => {
+      const v = debtPlan(withBalances(1000, 50, 1500), NOW)!;
+      const l = lends(v);
+      expect(l).toHaveLength(1);
+      expect(l[0]).toMatchObject({ date: "2026-12-03", from: "Joint", to: "Xinyan" });
+      expect(l[0].amount % DEBT_PLAN.roundTo).toBe(0);
+      expect(lowOf(v, "Xinyan")).toBeGreaterThanOrEqual(DEBT_PLAN.cushion - 0.5);
+    });
+
+    it("lends only what Joint holds above its own bills and its lending floor", () => {
+      const v = debtPlan(withBalances(1000, 50, 250), NOW)!;
+      const total = lends(v).reduce((t, m) => t + m.amount, 0);
+      expect(total).toBeGreaterThan(0);
+      expect(total).toBeLessThanOrEqual(250 - DEBT_PLAN.jointLendFloor);
+      // Short of the cushion, but never below $0.
+      expect(lowOf(v, "Xinyan")).toBeGreaterThanOrEqual(0);
+    });
+
+    it("keeps both accounts above $0 before it moves either toward the cushion", () => {
+      const v = debtPlan(withBalances(50, 50, 400), NOW)!;
+      expect(lends(v).map((m) => m.to).sort()).toEqual(["Gino", "Xinyan"]);
+      expect(lowOf(v, "Gino")).toBeGreaterThanOrEqual(0);
+      expect(lowOf(v, "Xinyan")).toBeGreaterThanOrEqual(0);
+    });
+
+    it("shares all of Joint's room at once when it cannot cover both dips", () => {
+      const v = debtPlan(withBalances(50, 50, 300), NOW)!;
+      const l = lends(v);
+      expect(l.map((m) => m.to).sort()).toEqual(["Gino", "Xinyan"]);
+      expect(l.every((m) => m.date === "2026-12-03")).toBe(true);
+      expect(l.reduce((t, m) => t + m.amount, 0)).toBe(300 - DEBT_PLAN.jointLendFloor);
+    });
+
+    it("lends nothing when every account keeps its cushion on its own", () => {
+      expect(lends(debtPlan(household(), NOW)!)).toEqual([]);
+    });
+  });
+
   it("counts charges still processing on a card as owed", () => {
     const data = household();
     data.transactions.push(tx("2026-12-02", 25, { accountId: "cx", pending: true, categoryId: "dining" }));

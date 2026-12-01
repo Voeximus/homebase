@@ -41,6 +41,12 @@ export const DEBT_PLAN = {
   jointShareGino: 0.55,
   /** Joint keeps this much on top of its bills. */
   jointBuffer: 10,
+  /**
+   * Joint lends to a checking account that would dip below its cushion before the
+   * month-end top-up — but only from what it holds above its own bills and this much.
+   * The top-up is worked out from Joint's balance, so it pays the loan back by itself.
+   */
+  jointLendFloor: 100,
   /** Who pays everyday spending out of checking (the rest is Xinyan's). */
   spendShareGino: 0.56,
   /** How far ahead a payday's payment looks to be sure the cushion holds. */
@@ -94,13 +100,15 @@ export interface PlanCard {
   zeroOnIf: string | null;
 }
 
-export type MoveKind = "card" | "joint" | "minimum";
+/** "lend" is Joint → a person's checking, so it does not dip before payday. */
+export type MoveKind = "card" | "joint" | "minimum" | "lend";
 
 export interface PlanMove {
   date: string;
   kind: MoveKind;
-  from: Person;
-  /** Where the money goes: a card's label, or "Joint". */
+  /** Whose checking the money leaves; "Joint" only on a "lend". */
+  from: Person | "Joint";
+  /** Where the money goes: a card's label, "Joint", or on a "lend" the person. */
   to: string;
   debtId?: string;
   amount: number;
@@ -399,6 +407,61 @@ function lookAheadLows(ctx: Ctx, s0: SimState, from: string, days: number): Reco
   return low;
 }
 
+/**
+ * Joint → checking, at the start of day `d`, when a personal account would dip below its
+ * cushion before Joint's next top-up. Joint lends only what stays above its own bills
+ * and `jointLendFloor` until then. First enough to keep every account above $0, then
+ * toward the cushion, each in proportion to its need; whole $10s, never more than the
+ * room. The window ends the day before the top-up because the top-up refills Joint
+ * from its balance — the loan comes back there, and lending against the top-up's own
+ * transfers would only send the money round in a circle.
+ */
+function lendFromJoint(ctx: Ctx, s: SimState, d: string, moves: PlanMove[] | null): void {
+  if (!ctx.J) return;
+  const nextFund = [...ctx.fundNeed.keys()].filter((f) => f >= d).sort()[0] ?? addDaysISO(d, 31);
+  const span = Math.min(daysBetween(d, nextFund), DEBT_PLAN.lookAheadDays);
+  if (span <= 0) return;
+  const low = lookAheadLows(ctx, s, addDaysISO(d, -1), span);
+  const room = (low[ctx.J] ?? 0) - DEBT_PLAN.jointLendFloor;
+  if (room < DEBT_PLAN.roundTo) return;
+  const accts = [ctx.X, ctx.G];
+  const toZero = accts.map((a) => Math.max(0, -(low[a] ?? 0)));
+  const toCushion = accts.map((a) => Math.max(0, ctx.cushion - (low[a] ?? 0)));
+  if (toCushion.every((n) => n < 1)) return;
+  const sum = (xs: number[]) => xs.reduce((t, x) => t + x, 0);
+  const step = DEBT_PLAN.roundTo;
+  const up = (n: number) => Math.ceil(n / step - 1e-9) * step;
+  const down = (n: number) => Math.floor(n / step + 1e-9) * step;
+  // 1. Above $0 first, rounded UP so the dip is fully covered — or, when the room cannot
+  //    cover both, shared in proportion and rounded down to fit.
+  const z = sum(toZero);
+  let zero = toZero.map(up);
+  if (sum(zero) > room) {
+    zero = toZero.map((n) => down((n * room) / z));
+    // Every whole $10 of the room goes out now, to the biggest dips first, so none is
+    // left over to make a second small transfer a few days later.
+    for (let spare = down(room - sum(zero)); spare >= step; spare -= step) {
+      const i = toZero.map((n, k) => n - zero[k]).reduce((best, v, k, xs) => (v > xs[best] ? k : best), 0);
+      zero[i] += step;
+    }
+  }
+  // 2. Then toward the cushion with what is left: all of it when it fits, else shared.
+  //    A cushion-only top-up under the smallest move is not worth a transfer.
+  const left = room - sum(zero);
+  const rest = toCushion.map((n, i) => Math.max(0, n - zero[i]));
+  const fits = sum(rest.map(up)) <= left;
+  const r = sum(rest);
+  const extra = rest.map((n) => (fits ? up(n) : r > 0 ? down((n * left) / r) : 0));
+  const amounts = zero.map((zr, i) => (zr > 0 || extra[i] >= DEBT_PLAN.minMove ? zr + extra[i] : 0));
+  accts.forEach((a, i) => {
+    const amt = amounts[i];
+    if (amt < step) return;
+    s.bal[ctx.J!] -= amt;
+    s.bal[a] = (s.bal[a] ?? 0) + amt;
+    if (moves) moves.push({ date: d, kind: "lend", from: "Joint", to: a === ctx.G ? "Gino" : "Xinyan", amount: amt, overdue: false });
+  });
+}
+
 /** The most `acct` can send to the cards today and still keep its cushion ahead. */
 function capacity(ctx: Ctx, s: SimState, d: string, acct: string): number {
   const owed = s.cards.reduce((t, c) => t + Math.max(0, c.balance + c.accrued), 0);
@@ -665,8 +728,8 @@ function run(data: AppData, b: Built): RunResult {
   const { ctx, init, paydayMarks } = b;
   const s = cloneState(init);
   const moves: PlanMove[] = [];
+  // Filled in on the first day, after any lend: a low is what the plan's moves leave.
   const lows: Record<string, { low: number; on: string }> = {};
-  for (const [k, v] of Object.entries(s.bal)) lows[k] = { low: v, on: ctx.today };
   const end = addDaysISO(ctx.today, DEBT_PLAN.horizonDays);
   let debtFreeOn: string | null = s.cards.every((c) => c.balance <= 0.5) ? ctx.today : null;
 
@@ -679,6 +742,9 @@ function run(data: AppData, b: Built): RunResult {
   }
 
   for (let d = ctx.today; d <= end; d = addDaysISO(d, 1)) {
+    // Lending is planned only as far ahead as the plan looks; past that it is a guess.
+    if (daysBetween(ctx.today, d) < DEBT_PLAN.lookAheadDays) lendFromJoint(ctx, s, d, moves);
+    if (d === ctx.today) for (const [k, v] of Object.entries(s.bal)) lows[k] = { low: v, on: d };
     stepDay(ctx, s, d, moves);
     const day = ctx.days.get(d);
     const payers = new Set<Person>(day ? day.pays.map((p) => p.person) : []);
@@ -865,4 +931,4 @@ export function debtPlan(data: AppData, now: Date): DebtPlanView | null {
     week: planWeek(data, now),
   };
 }
-const kindRank = (k: MoveKind) => (k === "minimum" ? 0 : k === "joint" ? 1 : 2);
+const kindRank = (k: MoveKind) => (k === "lend" ? 0 : k === "minimum" ? 1 : k === "joint" ? 2 : 3);

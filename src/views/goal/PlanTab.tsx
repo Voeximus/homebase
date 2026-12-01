@@ -43,6 +43,7 @@ function dayLetter(iso: string): string {
 }
 
 function moveTitle(m: PlanMove): string {
+  if (m.kind === "lend") return `${t("Joint")} → ${t("{name}'s checking", { name: t(m.to) })}`;
   const from = t("{name}'s checking", { name: t(m.from) });
   return `${from} → ${m.kind === "joint" ? t("Joint") : cardName(m.to)}`;
 }
@@ -68,7 +69,10 @@ export function PlanTab({ plan, charges = [], taps = {} }: { plan: DebtPlanView 
     : { text: t("On plan"), color: GREEN };
   const next = plan.moves.length ? plan.moves.filter((m) => m.date === plan.moves[0].date) : [];
   const nextIsToday = next.length > 0 && next[0].date <= today;
-  const low = plan.accounts.filter((a) => !a.ok);
+  // A warning means money would actually run out: an account below $0 even after the
+  // plan's moves (Joint lends first when it can). Dipping under the cushion is what the
+  // moves are for, so it is not a warning on its own.
+  const low = plan.accounts.filter((a) => a.low < -0.5);
   const shown = charges.slice(0, 6);
 
   return (
@@ -234,7 +238,7 @@ export function PlanTab({ plan, charges = [], taps = {} }: { plan: DebtPlanView 
         )}
       </div>
 
-      {/* ── Only when something needs a look: an account the plan sees dipping too low ── */}
+      {/* ── Only when something needs a look: an account the plan sees going below $0 ── */}
       {low.length > 0 && (
         <button onClick={taps.onAccounts} className="rounded-[18px] border p-4 text-left transition active:scale-[0.99]" style={{ background: "#1f1a10", borderColor: "#4a3c17" }}>
           <div className="flex items-center gap-1.5 text-[12px]" style={{ color: AMBER }}>

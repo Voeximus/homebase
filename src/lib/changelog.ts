@@ -12,6 +12,14 @@ export interface Release {
 
 export const CHANGELOG: Release[] = [
   {
+    version: "2026.12.01d",
+    date: "December 1, 2026",
+    notes: [
+      "When a checking account would run short before payday and Joint has money to spare above its bills, the Plan's next move says how much to move from Joint. The month-end Joint top-up puts it back.",
+      "The Heads up now appears only when an account would go below $0 even after the plan's moves.",
+    ],
+  },
+  {
     version: "2026.12.01c",
     date: "December 1, 2026",
     notes: [
